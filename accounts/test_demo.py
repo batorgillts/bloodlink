@@ -16,7 +16,7 @@ class DemoSeedTests(TestCase):
             call_command("seed_demo", stdout=StringIO())
         self.assertFalse(User.objects.exists())
 
-    @override_settings(BLOODLINK_DEMO=True)
+    @override_settings(BLOODLINK_DEMO=True, DEBUG=True)
     def test_repeat_preserves_changes_and_creates_useful_scenarios(self):
         call_command("seed_demo", stdout=StringIO())
         counts = [
