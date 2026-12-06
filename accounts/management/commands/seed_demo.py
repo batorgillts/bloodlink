@@ -34,8 +34,8 @@ class Command(BaseCommand):
         secondary_password = SECONDARY_PASSWORD
         if not settings.DEBUG:
             password = os.environ.get("CLOUD_DEMO_PASSWORD", "")
-            if len(password) < 12 or password in (PASSWORD, SECONDARY_PASSWORD):
-                raise CommandError("Set CLOUD_DEMO_PASSWORD to a new password of 12+ characters.")
+            if not password:
+                raise CommandError("Set CLOUD_DEMO_PASSWORD explicitly for the cloud demo.")
             try:
                 validate_password(password)
             except ValidationError as error:

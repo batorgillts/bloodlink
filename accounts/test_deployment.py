@@ -50,13 +50,24 @@ class ProductionSettingsTests(SimpleTestCase):
 
 @override_settings(BLOODLINK_DEMO=True, DEBUG=False)
 class CloudDemoSeedTests(TestCase):
-    def test_refuses_missing_or_known_demo_password_without_writes(self):
-        for password in ("", "abc123456", "BloodlinkDemo2026!", "short1"):
+    def test_refuses_empty_or_invalid_password_without_writes(self):
+        for password in ("", "short1", "abcdefgh", "12345678"):
             with self.subTest(password=password), patch.dict(
                 os.environ, {"CLOUD_DEMO_PASSWORD": password}
             ), self.assertRaises(CommandError):
                 call_command("seed_demo", stdout=StringIO())
             self.assertEqual(User.objects.count(), 0)
+
+    def test_classroom_password_signs_in_both_cloud_demo_roles(self):
+        with patch.dict(os.environ, {"CLOUD_DEMO_PASSWORD": "abc123456"}):
+            call_command("seed_demo", stdout=StringIO())
+        for email, role in (("donor@example.com", "donor"),
+                            ("coordinator@example.com", "coordinator")):
+            response = APIClient().post(
+                "/api/auth/token/", {"email": email, "password": "abc123456"}
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["role"], role)
 
     def test_cloud_accounts_sign_in_and_rerun_preserves_passwords(self):
         password = "CloudDemoUnique2026!"

@@ -124,17 +124,20 @@ Data and certificates persist in named Docker volumes.
 
 ## 6. Create synthetic demonstration accounts once
 
-Use a NEW password of at least 12 characters including a number. This deployment
-refuses the published local-demo passwords. Enter it privately when prompted:
+For this classroom demo, both `donor@example.com` and `coordinator@example.com`
+use `abc123456`, matching the local demo. Set the password explicitly when seeding:
 ```bash
 cd ~/bloodlink
-read -r -s -p "Cloud demo password: " CLOUD_DEMO_PASSWORD
-echo
-export CLOUD_DEMO_PASSWORD
+export CLOUD_DEMO_PASSWORD='abc123456'
 sudo --preserve-env=CLOUD_DEMO_PASSWORD docker compose --env-file .env.lightsail -f compose.lightsail.yaml run --rm -e CLOUD_DEMO_PASSWORD backend python manage.py seed_demo --settings=config.cloud_demo_settings
 unset CLOUD_DEMO_PASSWORD
 ```
 Sign in as coordinator@example.com or donor@example.com using that password.
+CLOUD_DEMO_PASSWORD follows the application's existing password rules: at least
+8 characters, including a number, and not entirely numeric. There is no separate
+12-character minimum or ban on the classroom password. The command still requires
+explicit demo settings and an explicitly supplied password when DEBUG is off.
+These shared credentials are for this synthetic classroom demo only.
 The command preserves existing accounts and passwords on reruns, and creates a
 fresh daily inventory batch. Run it once unless you intentionally want another batch.
 It seeds the original small dataset, not PR #41's unmerged larger dataset.
@@ -173,7 +176,8 @@ sudo docker compose --env-file .env.lightsail -f compose.lightsail.yaml logs --t
 - Certificate failure: verify DNS A record, stray AAAA records, 80/443 and server time.
 - 502: inspect backend logs, DB health and migrations.
 - 400: SITE_HOST must match the address in the browser.
-- Login rejected: cloud password differs from abc123456; existing users are not reset.
+- Login rejected: this classroom demo uses abc123456 for the two primary accounts.
+  Re-running seed_demo preserves existing passwords; it does not reset an older deployment.
 - Out of memory during build: build the frontend locally or add swap before retrying.
 - Avoid repeatedly deleting certificate volumes; reuse them to avoid CA rate limits.
 

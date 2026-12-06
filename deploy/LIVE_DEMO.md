@@ -16,11 +16,17 @@ Deployed on December 6, 2026. This is a classroom demo with synthetic data.
 
 ## Sign in
 
-The demo accounts are `donor@example.com` and `coordinator@example.com`.
-Their new cloud password is in the private local file
-`.demo/aws-setup/ssh/cloud-demo-login.json`. It is excluded from Git and the
-deployment archive. The old local demo password does not work on this server.
-Share the cloud password privately with teammates.
+| Role | Email | Classroom demo password |
+| --- | --- | --- |
+| Donor | `donor@example.com` | `abc123456` |
+| Coordinator | `coordinator@example.com` | `abc123456` |
+
+The cloud demo uses the same shared password as the local demo, by the team's
+choice. These accounts are for synthetic classroom data only. Other existing
+accounts keep their passwords. Re-running `seed_demo` does not reset passwords.
+
+The local reference file `.demo/aws-setup/ssh/cloud-demo-login.json` also records
+these logins and remains excluded from Git and the deployment archive.
 
 ## Open the server terminal
 
