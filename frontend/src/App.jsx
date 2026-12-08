@@ -23,6 +23,7 @@ import { DonorOverview, DonorHistory, DonorContact } from "./DonorPortal";
 import { DonorAppointments } from "./DonorAppointments";
 import { CoordinatorAppointments } from "./CoordinatorAppointments";
 import { RequestHistory } from "./RequestHistory";
+import { WeeklyDemandForecast } from "./WeeklyDemandForecast";
 const home = (user) => (user?.role === "coordinator" ? "/requests" : "/me");
 
 function Auth({ register, onSignIn, expired, withdrawn }) {
@@ -316,8 +317,10 @@ function Inventory() {
         Track available units, components and expiry dates.
       </Header>
       <Notice>{message}</Notice>
+      <WeeklyDemandForecast />
       <Form
         className="filters inventory-filters"
+        aria-label="Inventory filters"
         onSubmit={(e) => {
           e.preventDefault();
           const values = [...new FormData(e.currentTarget)].filter(
