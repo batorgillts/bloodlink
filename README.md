@@ -131,6 +131,7 @@ history). It also adds low-stock thresholds and donation appointments. The weekl
 then has the 12 complete weeks it needs. Everything is synthetic (Faker), and every fake
 donor uses the password `abc123456`.
 
+
 Options: `--donors 500`, `--weeks 13`, `--seed 7` (a different random set), and
 `--extra-units 10000` for the NFR-4 timing check. Running it again adds a new batch and
 changes nothing already there; delete `bloodlink-demo.sqlite3` to start over. It only runs
@@ -195,7 +196,7 @@ and cannot be used to edit it. Donation history includes a `recorded_by` name, o
 | GET | `/api/requests/<request_id>/history/` | View a request's event history, including cancellation time and coordinator (US-19). Each match, reservation and status change is included (US-20). PUT, PATCH and DELETE are rejected | Coordinator |
 | GET | `/api/requests/history/` | Request audit log with optional `blood_type`, `component`, `quantity`, `logged_from`, and `logged_to` query parameters, combined with AND. Quantity is an exact positive-integer match. Both dates are inclusive (`YYYY-MM-DD`) and must be sent together. Empty results return `No requests match these filters.` when filtering request details, or `No requests found for this period` for dates alone (US-20) | Coordinator |
 | POST | `/api/requests/<id>/reserve/` (`unit_ids`) | Reserve selected compatible units in one transaction; request becomes `partially_fulfilled` or `fulfilled` (US-16). 400 if too many or incompatible units, 409 if a unit is no longer available or the request is closed, 404 if not found | Coordinator |
-| GET | `/api/forecast/weekly/` | Return next week's request-unit forecast and weekly history per blood type/component. Uses up to 12 weeks, minimum 4; canceled requests are excluded. A shorter supported window reports `history_weeks_used`; under 4 weeks predictions are null with `history_status: insufficient_history` | Coordinator |
+| GET | `/api/forecast/weekly/` | Return next week's request-unit forecast and weekly history per blood type/component. Uses up to 12 weeks, minimum 4; canceled requests are excluded. A shorter supported window reports `history_weeks_used`; under 4 weeks predictions are null with `history_status: insufficient_history`. Each row also has `recommended_stock` (units that cover demand 9 weeks out of 10), `available_units` and `shortage_risk`. `method` says which model was used: the Poisson regression is served only when it beat the 12-week average in the backtest (`backtest_mae`). Run `python manage.py evaluate_forecast` for the full comparison. | Coordinator |
 
 Protected endpoints require `Authorization: Bearer <access token>`.
 Without it they return 401. A signed-in donor calling a coordinator-only endpoint gets 403.

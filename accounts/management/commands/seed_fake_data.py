@@ -28,8 +28,11 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 from faker import Faker
+from rest_framework.exceptions import ValidationError
 
 from accounts.models import User
+from donors.appointments import validate_booking
+from donors.calculator import calculate_eligibility
 from donors.models import Donation, DonationAppointment, DonationIntervalRule, Donor
 from inventory.models import BloodUnit, CompatibilityRule, ShelfLifeRule, StockThreshold
 from request.models import BloodRequest, RequestEvent, Reservation
@@ -184,14 +187,21 @@ class Command(BaseCommand):
 
     def make_donors(self, count):
         password = make_password(PASSWORD)  # hash once; hashing per user is slow
+        statuses = self.rng.choices(
+            [Donor.Status.ACTIVE, Donor.Status.WITHDRAWN, Donor.Status.DELETED],
+            weights=[92, 5, 3],
+            k=count,
+        )
+        # Like withdrawing (US-05) or deleting (US-10), only active donors can sign in.
         users = User.objects.bulk_create(
             [
                 User(
                     email=f"donor-{self.tag}-{i:04d}@bloodlink.example",
                     role=User.Role.DONOR,
                     password=password,
+                    is_active=status == Donor.Status.ACTIVE,
                 )
-                for i in range(count)
+                for i, status in enumerate(statuses)
             ]
         )
         if any(user.pk is None for user in users):  # databases that don't return ids
@@ -199,12 +209,8 @@ class Command(BaseCommand):
                 User.objects.filter(email__startswith=f"donor-{self.tag}-").order_by("email")
             )
         donors = []
-        for user in users:
+        for user, status in zip(users, statuses, strict=True):
             area = self.rng.choice(["212", "347", "646", "718", "917"])
-            status = self.rng.choices(
-                [Donor.Status.ACTIVE, Donor.Status.WITHDRAWN, Donor.Status.DELETED],
-                weights=[92, 5, 3],
-            )[0]
             donors.append(
                 Donor(
                     user=user,
@@ -328,7 +334,11 @@ class Command(BaseCommand):
         plan.sort()
 
         counts = defaultdict(int)
-        held = set()  # unit ids with an active reservation
+        # When each unit is free again: absent = never reserved, None = held for good,
+        # a time = released then. Requests run in time order, and a unit is offered only
+        # if it is free at the moment it is reserved, so reservations never overlap.
+        self.busy_until = {}
+        self.last_release = {}
         for logged, blood_type, component, quantity in plan:
             actor = self.rng.choice(self.coordinators)
             request = BloodRequest.objects.create(
@@ -345,43 +355,58 @@ class Command(BaseCommand):
                 )
             ]
             counts["requests"] += 1
-            age_days = (self.now - logged).days
-            # Recent requests are still waiting; older ones have been worked on.
-            if age_days < 2 and self.rng.random() < 0.7:
+            matched_at = logged + timedelta(minutes=self.rng.randint(5, 90))
+            reserved_at = matched_at + timedelta(minutes=self.rng.randint(2, 30))
+            recent = (self.now - logged).days < 2 and self.rng.random() < 0.7
+            # Steps that have not happened yet stay out of the history; the request keeps
+            # the state it has now (still pending, or matched but not yet reserved).
+            if recent or matched_at > self.now:
                 RequestEvent.objects.bulk_create(events)
                 counts["pending"] += 1
                 continue
 
-            matched_at = logged + timedelta(minutes=self.rng.randint(5, 90))
-            options = [
-                u
-                for bt in compatible[(component, blood_type)]
-                for u in stock[(component, bt)]
-                if u.pk not in held and u.collected_at <= matched_at < u.expires_at
-            ]
-            options.sort(
-                key=lambda u: ((component, blood_type, u.blood_type) not in identical, u.expires_at)
-            )
+            def ranked(at):
+                found = [
+                    u
+                    for bt in compatible[(component, blood_type)]
+                    for u in stock[(component, bt)]
+                    if self.free_at(u, at)
+                ]
+                return sorted(
+                    found,
+                    key=lambda u: (
+                        (component, blood_type, u.blood_type) not in identical,
+                        u.expires_at,
+                    ),
+                )
+
             events.append(
                 RequestEvent(
                     request=request,
                     event_type=RequestEvent.EventType.MATCHED,
-                    matched_unit_codes=[u.unit_code for u in options[:10]],
+                    matched_unit_codes=[u.unit_code for u in ranked(matched_at)[:10]],
                     created_at=matched_at,
                     actor=actor,
                 )
             )
+            if reserved_at > self.now:
+                RequestEvent.objects.bulk_create(events)
+                counts["pending"] += 1
+                continue
+
             # About 7% of requests are cancelled while still open (a fulfilled request
             # cannot be cancelled, US-19), usually before all their units are found.
-            cancel = age_days >= 2 and self.rng.random() < 0.07
+            cancelled_at = reserved_at + timedelta(hours=self.rng.randint(1, 30))
+            cancel = self.rng.random() < 0.07 and cancelled_at <= self.now
             take = self.rng.randint(0, quantity - 1) if cancel else quantity
-            chosen = options[:take]
-            reserved_at = matched_at + timedelta(minutes=self.rng.randint(2, 30))
+            # Availability and expiry are checked again at the moment of reserving.
+            chosen = ranked(reserved_at)[:take]
             reservations = []
             for unit in chosen:
-                held.add(unit.pk)
-                unit.status = BloodUnit.Status.RESERVED
-                reservations.append(Reservation(request=request, unit=unit, reserved_by=actor))
+                self.busy_until[unit.pk] = None
+                reservation = Reservation(request=request, unit=unit, reserved_by=actor)
+                reservation.reserved_at = reserved_at
+                reservations.append(reservation)
                 events.append(
                     RequestEvent(
                         request=request,
@@ -409,48 +434,62 @@ class Command(BaseCommand):
                     )
                 )
 
-            # Cancelling releases its units back to stock, as in US-19.
+            # Cancelling releases its units back to stock from that moment, as in US-19.
             if cancel:
-                cancelled_at = reserved_at + timedelta(hours=self.rng.randint(1, 30))
-                if cancelled_at < self.now:
-                    for reservation in reservations:
-                        reservation.released_at = cancelled_at
-                        reservation.release_reason = Reservation.ReleaseReason.CANCELLED
-                        held.discard(reservation.unit.pk)
-                        reservation.unit.status = BloodUnit.Status.AVAILABLE
-                        events.append(
-                            RequestEvent(
-                                request=request,
-                                event_type=RequestEvent.EventType.RELEASED,
-                                unit=reservation.unit,
-                                created_at=cancelled_at,
-                                actor=actor,
-                            )
-                        )
+                for reservation in reservations:
+                    reservation.released_at = cancelled_at
+                    reservation.release_reason = Reservation.ReleaseReason.CANCELLED
+                    self.busy_until[reservation.unit.pk] = cancelled_at
+                    self.last_release[reservation.unit.pk] = cancelled_at
                     events.append(
                         RequestEvent(
                             request=request,
-                            event_type=RequestEvent.EventType.STATUS_CHANGED,
-                            from_status=status,
-                            to_status=BloodRequest.Status.CANCELLED,
+                            event_type=RequestEvent.EventType.RELEASED,
+                            unit=reservation.unit,
                             created_at=cancelled_at,
                             actor=actor,
                         )
                     )
-                    status = BloodRequest.Status.CANCELLED
+                events.append(
+                    RequestEvent(
+                        request=request,
+                        event_type=RequestEvent.EventType.STATUS_CHANGED,
+                        from_status=status,
+                        to_status=BloodRequest.Status.CANCELLED,
+                        created_at=cancelled_at,
+                        actor=actor,
+                    )
+                )
+                status = BloodRequest.Status.CANCELLED
 
             if reservations:
                 Reservation.objects.bulk_create(reservations)
+                # reserved_at is set automatically on save, so put the real time back.
                 for reservation in reservations:
                     reservation.reserved_at = reserved_at
                 Reservation.objects.bulk_update(reservations, ["reserved_at"])
-                BloodUnit.objects.bulk_update([r.unit for r in reservations], ["status"])
             if status != BloodRequest.Status.PENDING:
                 BloodRequest.objects.filter(pk=request.pk).update(status=status)
             RequestEvent.objects.bulk_create(events)
             counts[status] += 1
             counts["reservations"] += len(reservations)
+
+        # A unit's status follows its last reservation: held units are Reserved.
+        touched = [u for u in units if u.pk in self.busy_until]
+        for unit in touched:
+            held = self.busy_until[unit.pk] is None
+            unit.status = BloodUnit.Status.RESERVED if held else BloodUnit.Status.AVAILABLE
+        BloodUnit.objects.bulk_update(touched, ["status"])
         return counts
+
+    def free_at(self, unit, at):
+        """True if the unit exists, has not expired and is not reserved at `at`."""
+        if not unit.collected_at <= at < unit.expires_at:
+            return False
+        if unit.pk not in self.busy_until:
+            return True
+        until = self.busy_until[unit.pk]
+        return until is not None and until <= at
 
     # ---- discards -----------------------------------------------------------------------
 
@@ -459,23 +498,23 @@ class Command(BaseCommand):
         for unit in units:
             if unit.status != BloodUnit.Status.AVAILABLE:
                 continue
+            # A unit can only be discarded after it was last released from a request.
+            earliest = max(unit.collected_at, self.last_release.get(unit.pk, unit.collected_at))
             if unit.expires_at <= self.now and self.rng.random() < 0.7:
-                unit.discard_reason = BloodUnit.DiscardReason.EXPIRED
-                unit.discarded_at = min(
-                    unit.expires_at + timedelta(hours=self.rng.randint(1, 48)), self.now
-                )
+                reason = BloodUnit.DiscardReason.EXPIRED
+                when = max(unit.expires_at, earliest) + timedelta(hours=self.rng.randint(1, 48))
             elif unit.expires_at > self.now and self.rng.random() < 0.03:
-                unit.discard_reason = self.rng.choice(
+                reason = self.rng.choice(
                     [BloodUnit.DiscardReason.DAMAGED, BloodUnit.DiscardReason.FAILED_TESTING]
                 )
-                unit.discarded_at = max(
-                    unit.collected_at + timedelta(hours=self.rng.randint(2, 72)),
-                    unit.collected_at,
-                )
-                unit.discarded_at = min(unit.discarded_at, self.now)
+                when = earliest + timedelta(hours=self.rng.randint(2, 72))
             else:
                 continue
+            if when > self.now:
+                continue  # has not happened yet
             unit.status = BloodUnit.Status.DISCARDED
+            unit.discard_reason = reason
+            unit.discarded_at = when
             unit.discarded_by = self.rng.choice(self.coordinators)
             changed.append(unit)
         BloodUnit.objects.bulk_update(
@@ -511,6 +550,8 @@ class Command(BaseCommand):
         ]
         for donation in self.rng.sample(recent, min(15, len(recent))):
             scheduled = self.local_time(donation.donation_date, 8, 15)
+            if scheduled + timedelta(minutes=50) > self.now:
+                continue  # still in progress, not completed yet
             appointments.append(
                 DonationAppointment(
                     donor=donation.donor,
@@ -524,15 +565,20 @@ class Command(BaseCommand):
                     unit=unit_by_donation[donation.pk],
                 )
             )
-        for donor in self.rng.sample(active, min(25, len(active))):
-            day = self.today + timedelta(days=self.rng.randint(1, 21))
+        # Upcoming appointments use the app's own booking rules (validate_booking), so
+        # each one is on or after the donor's next eligible date for that type.
+        booked = 0
+        for donor in self.rng.sample(active, len(active)):
+            if booked == 25:
+                break
+            rule = rules[weighted(self.rng, {"whole_blood": 70, "platelets": 15, "plasma": 15})]
+            scheduled_at = self.bookable_time(donor, rule)
+            if scheduled_at is None:
+                continue
             appointments.append(
-                DonationAppointment(
-                    donor=donor,
-                    donation_type=rules["whole_blood"],
-                    scheduled_at=self.local_time(day, 8, 16),
-                )
+                DonationAppointment(donor=donor, donation_type=rule, scheduled_at=scheduled_at)
             )
+            booked += 1
         for donor in self.rng.sample(active, min(6, len(active))):
             day = self.today - timedelta(days=self.rng.randint(1, 20))
             appointments.append(
@@ -548,6 +594,25 @@ class Command(BaseCommand):
             )
         DonationAppointment.objects.bulk_create(appointments)
         return len(appointments)
+
+    def bookable_time(self, donor, rule):
+        """A future slot on or after the donor's next eligible date, or None."""
+        dates = [d.donation_date for d in Donation.objects.filter(donor=donor, donation_type=rule)]
+        eligible = calculate_eligibility(
+            rules=[(rule.donation_type, rule.min_interval_days)],
+            donations=[(rule.donation_type, day) for day in dates],
+            today=self.today,
+        )[0]["next_eligible_date"]
+        first = max(eligible, self.today + timedelta(days=1))
+        for _ in range(5):
+            day = first + timedelta(days=self.rng.randint(0, 21))
+            scheduled_at = self.local_time(day, 8, 16)
+            try:
+                validate_booking(donor, rule, scheduled_at, self.now)
+            except ValidationError:
+                continue
+            return scheduled_at
+        return None
 
     def make_extra_units(self, count):
         if not count:
