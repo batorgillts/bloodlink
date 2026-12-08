@@ -1,5 +1,8 @@
 # BloodLink
 
+For the AWS classroom demo, see [Lightsail deployment](deploy/LIGHTSAIL.md)
+(2 GB Ubuntu, Docker Compose, PostgreSQL and automatic HTTPS).
+
 Blood bank inventory and request-matching system. CS-GY 6063 Software Engineering I, Group I2-7.
 
 Backend: Django + Django REST Framework, PostgreSQL in production. Layered design
