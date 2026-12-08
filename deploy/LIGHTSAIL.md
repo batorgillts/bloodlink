@@ -77,8 +77,8 @@ sudo docker compose version
 
 ## 4. Upload this prepared local version
 
-The deployment changes are local until explicitly pushed/merged. Cloning develop
-alone will NOT include them. Use the prepared **bloodlink-lightsail.tar.gz** archive,
+The deployment configuration is included in `develop`. Use a reviewed checkout
+or the prepared **bloodlink-lightsail.tar.gz** archive,
 which excludes local databases, credentials, node_modules and virtual environments.
 
 Download the instance's matching SSH private key through Lightsail's SSH key
@@ -140,8 +140,38 @@ explicit demo settings and an explicitly supplied password when DEBUG is off.
 These shared credentials are for this synthetic classroom demo only.
 The command preserves existing accounts and passwords on reruns, and creates a
 fresh daily inventory batch. Run it once unless you intentionally want another batch.
-It seeds the original small dataset, not PR #41's unmerged larger dataset.
+It seeds the original small dataset. Use the optional import below for historical data.
 Do not use config.demo_settings in AWS: it forces local SQLite and DEBUG=True.
+
+### Add historical demo data
+
+For the weekly forecast, explicitly add a batch of synthetic history. The default
+13 weeks includes the current week and 12 completed weeks; the forecast requires at
+least 4 completed weeks. This is a manual operation, never part of application startup.
+
+On the server, after deploying code that supports cloud imports:
+
+```bash
+cd ~/bloodlink
+sudo bash deploy/backup.sh
+read -rsp 'Password for newly generated demo accounts: ' CLOUD_DEMO_PASSWORD
+printf '\n'
+export CLOUD_DEMO_PASSWORD
+sudo --preserve-env=CLOUD_DEMO_PASSWORD docker compose --env-file .env.lightsail -f compose.lightsail.yaml run --rm -e CLOUD_DEMO_PASSWORD backend python manage.py seed_fake_data --settings=config.cloud_demo_settings --weeks 13
+unset CLOUD_DEMO_PASSWORD
+```
+
+Use the classroom password described above for the shared classroom dataset.
+The cloud settings retain PostgreSQL, HTTPS and `DEBUG=False`. The importer requires
+those explicit demo settings and a password that passes the application's validators;
+`--dev` cannot bypass the production restriction. Passwords are not printed in cloud output.
+
+The default batch adds 300 donors, donation histories, units, requests and appointments.
+It does not clear existing data, reset existing passwords, reactivate deleted/withdrawn
+accounts, or replace existing stock thresholds. In particular, a deleted
+`donor@example.com` stays deleted. An import failure rolls back that batch. Running the
+command again adds another batch, so check the first result before repeating it.
+Copy the database backup off the server before deleting any AWS resources.
 
 Optional Django admin (separate from the coordinator portal):
 ```bash
