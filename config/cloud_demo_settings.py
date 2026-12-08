@@ -2,3 +2,4 @@
 from .production_settings import *  # noqa: F403
 
 BLOODLINK_DEMO = True
+BLOODLINK_CLOUD_DEMO = True

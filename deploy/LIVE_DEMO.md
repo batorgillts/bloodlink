@@ -25,6 +25,9 @@ The cloud demo uses the same shared password as the local demo, by the team's
 choice. These accounts are for synthetic classroom data only. Other existing
 accounts keep their passwords. Re-running `seed_demo` does not reset passwords.
 
+As of December 7, the original `donor@example.com` account is soft-deleted and cannot
+sign in. The historical-data import preserves that state; it does not restore accounts.
+
 The local reference file `.demo/aws-setup/ssh/cloud-demo-login.json` also records
 these logins and remains excluded from Git and the deployment archive.
 
@@ -53,8 +56,13 @@ Back up first. Upload a newly prepared source archive, extract it over
 Preserve `.env.lightsail` and Docker volumes. Rebuilding containers preserves the
 database. Do not run `docker compose down -v`: it deletes persistent data.
 
-The deployment configuration is on the `chore/lightsail-deployment` branch.
-Cloning `develop` alone will not reproduce it until the deployment PR is merged.
+The deployment configuration is included in `develop`. The running source commit
+is recorded on the server in `/home/ubuntu/bloodlink/.deployed-commit`.
+
+Historical demonstration data is imported separately using the explicit
+`config.cloud_demo_settings` mode. Follow [the import steps](LIGHTSAIL.md#add-historical-demo-data)
+to add 13 weeks while keeping `DEBUG=False` and preserving existing records.
+Do not run an import on every deployment: each successful invocation adds a new batch.
 
 ## End the demo
 

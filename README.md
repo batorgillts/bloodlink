@@ -132,14 +132,19 @@ period, about 1,500 blood units linked to those donations, and 13 weeks of reque
 (matched, reserved, fulfilled, partly fulfilled or cancelled, each step in the request
 history). It also adds low-stock thresholds and donation appointments. The weekly forecast
 then has the 12 complete weeks it needs. Everything is synthetic (Faker), and every fake
-donor uses the password `abc123456`.
+local demo donor uses the password `abc123456`.
 
 
 Options: `--donors 500`, `--weeks 13`, `--seed 7` (a different random set), and
 `--extra-units 10000` for the NFR-4 timing check. Running it again adds a new batch and
-changes nothing already there; delete `bloodlink-demo.sqlite3` to start over. It only runs
-with the demo settings, or on the development database with `--dev`, and never when DEBUG
-is off. Tests are in `accounts/test_seed_fake_data.py`.
+changes nothing already there; delete `bloodlink-demo.sqlite3` to start over locally.
+With DEBUG on, it requires demo settings or `--dev`. With DEBUG off, it requires
+`config.cloud_demo_settings` and an explicitly supplied, valid `CLOUD_DEMO_PASSWORD`.
+Ordinary production settings are refused, including with `--dev`. Existing passwords,
+deleted/withdrawn accounts, records and configured stock thresholds are preserved;
+only new accounts receive the supplied password. Each batch is transactional.
+For AWS, follow the backup and import steps in [the Lightsail guide](deploy/LIGHTSAIL.md#add-historical-demo-data).
+Tests are in `accounts/test_seed_fake_data.py` and `accounts/test_cloud_fake_data.py`.
 
 Ordinary development stays on port 8000 for Django and port 5173 for `npm run dev`
 inside `frontend`. `VITE_API_URL` selects the backend.

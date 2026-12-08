@@ -2,6 +2,8 @@
 
     python manage.py seed_fake_data --settings=config.demo_settings
     python manage.py seed_fake_data --dev            # ordinary development database
+    # Cloud demo: explicitly set CLOUD_DEMO_PASSWORD; DEBUG stays False.
+    python manage.py seed_fake_data --settings=config.cloud_demo_settings
 
 Everything is fake (Faker) and follows the app's own rules:
 - donations respect each donation type's waiting period;
@@ -18,12 +20,16 @@ Everything is fake (Faker) and follows the app's own rules:
 Running it again adds a new batch beside the old one; nothing is changed or deleted.
 """
 
+import os
 import random
 from collections import defaultdict
 from datetime import datetime, time, timedelta
+from uuid import uuid4
 
 from django.conf import settings
 from django.contrib.auth.hashers import make_password
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as PasswordValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
@@ -117,11 +123,23 @@ class Command(BaseCommand):
         demo = getattr(settings, "BLOODLINK_DEMO", False)
         if not demo and not options["dev"]:
             raise CommandError(
-                "Use --settings=config.demo_settings, "
+                "Use --settings=config.demo_settings or config.cloud_demo_settings, "
                 "or add --dev to fill the development database."
             )
+        self.password = PASSWORD
         if not settings.DEBUG:
-            raise CommandError("Refusing to add fake data while DEBUG is off.")
+            if not demo or not getattr(settings, "BLOODLINK_CLOUD_DEMO", False):
+                raise CommandError(
+                    "With DEBUG off, use config.cloud_demo_settings explicitly; "
+                    "--dev does not allow production imports."
+                )
+            self.password = os.environ.get("CLOUD_DEMO_PASSWORD", "")
+            if not self.password:
+                raise CommandError("Set CLOUD_DEMO_PASSWORD explicitly for the cloud demo.")
+            try:
+                validate_password(self.password)
+            except PasswordValidationError as error:
+                raise CommandError(" ".join(error.messages)) from error
         if options["donors"] < 1 or options["weeks"] < 1 or options["extra_units"] < 0:
             raise CommandError("--donors and --weeks must be at least 1; --extra-units 0 or more.")
 
@@ -130,8 +148,8 @@ class Command(BaseCommand):
         self.fake.seed_instance(options["seed"])
         self.now = timezone.now()
         self.today = timezone.localdate()
-        # A batch tag keeps codes and emails unique when the command runs again.
-        self.tag = self.now.strftime("%y%m%d%H%M%S")
+        # Keep batches separate even when two imports start in the same second.
+        self.tag = f"{self.now:%y%m%d%H%M%S}-{uuid4().hex[:8]}"
 
         with transaction.atomic():
             self.coordinators = self.make_coordinators()
@@ -161,8 +179,12 @@ class Command(BaseCommand):
             f"  discarded units {discarded}, new thresholds {thresholds}, "
             f"appointments {appointments}, extra units {extra}"
         )
+        if settings.DEBUG:
+            self.stdout.write(f"New local demo accounts use {PASSWORD}.")
+        else:
+            self.stdout.write("New accounts use CLOUD_DEMO_PASSWORD.")
         self.stdout.write(
-            f"Sign in as coordinator@example.com / {PASSWORD}. Fake donors use the same password."
+            "Existing records, account passwords and activation states are unchanged."
         )
 
     # ---- people -------------------------------------------------------------------------
@@ -172,7 +194,7 @@ class Command(BaseCommand):
             email="coordinator@example.com", defaults={"role": User.Role.COORDINATOR}
         )
         if created:
-            coordinator.set_password(PASSWORD)
+            coordinator.set_password(self.password)
             coordinator.save(update_fields=["password"])
         others = []
         for n in (1, 2):
@@ -180,13 +202,13 @@ class Command(BaseCommand):
                 email=f"coordinator{n}@bloodlink.example", defaults={"role": User.Role.COORDINATOR}
             )
             if created:
-                user.set_password(PASSWORD)
+                user.set_password(self.password)
                 user.save(update_fields=["password"])
             others.append(user)
         return [coordinator, *others]
 
     def make_donors(self, count):
-        password = make_password(PASSWORD)  # hash once; hashing per user is slow
+        password = make_password(self.password)  # hash once; hashing per user is slow
         statuses = self.rng.choices(
             [Donor.Status.ACTIVE, Donor.Status.WITHDRAWN, Donor.Status.DELETED],
             weights=[92, 5, 3],
