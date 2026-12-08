@@ -118,6 +118,29 @@ $env:VITE_API_URL = 'http://127.0.0.1:8001'
 npm run dev -- --host 127.0.0.1 --port 5174
 ```
 
+### Larger fake data set
+
+`seed_demo` makes a small set (6 accounts, 13 units, 3 requests from today). For realistic
+volume, add `seed_fake_data` after it:
+
+```powershell
+.\.venv\Scripts\python.exe manage.py seed_fake_data --settings=config.demo_settings
+```
+
+It adds 300 donors with donation histories that respect each donation type's waiting
+period, about 1,500 blood units linked to those donations, and 13 weeks of requests
+(matched, reserved, fulfilled, partly fulfilled or cancelled, each step in the request
+history). It also adds low-stock thresholds and donation appointments. The weekly forecast
+then has the 12 complete weeks it needs. Everything is synthetic (Faker), and every fake
+donor uses the password `abc123456`.
+
+
+Options: `--donors 500`, `--weeks 13`, `--seed 7` (a different random set), and
+`--extra-units 10000` for the NFR-4 timing check. Running it again adds a new batch and
+changes nothing already there; delete `bloodlink-demo.sqlite3` to start over. It only runs
+with the demo settings, or on the development database with `--dev`, and never when DEBUG
+is off. Tests are in `accounts/test_seed_fake_data.py`.
+
 Ordinary development stays on port 8000 for Django and port 5173 for `npm run dev`
 inside `frontend`. `VITE_API_URL` selects the backend.
 
