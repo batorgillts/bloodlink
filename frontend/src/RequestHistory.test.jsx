@@ -114,6 +114,8 @@ test("request history shows the audit trail and filters by logged date", async (
   expect(screen.getByText("Ava Chen", { selector: "dd" })).toBeInTheDocument();
   expect(screen.getByText("Red blood cells", { selector: "dd" })).toBeInTheDocument();
   expect(screen.getByText("Fulfilled", { exact: false, selector: ".status-label" })).toBeInTheDocument();
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "View history for REQ-3" }));
   expect(screen.getByText("US20-A, US20-O")).toBeInTheDocument();
   expect(screen.getByText("Unit 9 · US20-A")).toBeInTheDocument();
   expect(screen.getByText("Pending → Fulfilled")).toBeInTheDocument();
@@ -218,4 +220,94 @@ test("a donor cannot open request history", () => {
   render(<App />);
   expect(screen.getByRole("heading", { name: "You do not have access" })).toBeInTheDocument();
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test("history pages preserve filters, reset to page one on apply, and discard expanded events", async () => {
+  login();
+  window.history.replaceState({}, "", "/request-history");
+  const fetch = vi.fn((url) => {
+    const params = new URL(String(url), "http://localhost").searchParams;
+    const page = Number(params.get("page") || 1);
+    const row = { ...audit.requests[0], id: page === 1 ? 3 : 4 };
+    return response({ message: "", requests: [row], pagination: { page, page_size: 10, count: 11, total_pages: 2 } });
+  });
+  vi.stubGlobal("fetch", fetch);
+  render(<App />);
+  await screen.findByRole("link", { name: "REQ-3" });
+  expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Blood type"), { target: { value: "O-" } });
+  fireEvent.submit(screen.getByRole("button", { name: "Apply filters" }).closest("form"));
+  await screen.findByRole("link", { name: "REQ-3" });
+  fireEvent.click(screen.getByRole("button", { name: "View history for REQ-3" }));
+  expect(screen.getByRole("table")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  await screen.findByRole("link", { name: "REQ-4" });
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
+  expect(new URL(String(fetch.mock.calls.at(-1)[0]), "http://localhost").searchParams.get("blood_type")).toBe("O-");
+  expect(new URL(String(fetch.mock.calls.at(-1)[0]), "http://localhost").searchParams.get("page")).toBe("2");
+
+  // Reapplying unchanged filters must still leave page two.
+  fireEvent.submit(screen.getByRole("button", { name: "Apply filters" }).closest("form"));
+  await screen.findByRole("link", { name: "REQ-3" });
+  expect(new URL(String(fetch.mock.calls.at(-1)[0]), "http://localhost").searchParams.has("page")).toBe(false);
+  expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+});
+
+test("only one history is mounted and large event lists are paged", async () => {
+  login();
+  window.history.replaceState({}, "", "/request-history");
+  const events = Array.from({ length: 25 }, (_, i) => ({
+    ...audit.requests[0].events[0], id: i + 100, actor_name: `Event actor ${i + 1}`,
+  }));
+  vi.stubGlobal("fetch", vi.fn(() => response({ ...audit, requests: [
+    { ...audit.requests[0], events }, { ...audit.requests[0], id: 4 },
+  ] })));
+  render(<App />);
+  await screen.findByRole("link", { name: "REQ-3" });
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "View history for REQ-3" }));
+  expect(screen.getAllByRole("row")).toHaveLength(21);
+  expect(screen.queryByText("Event actor 21")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Next events" }));
+  expect(screen.getAllByRole("row")).toHaveLength(6);
+  expect(screen.getByText("Event actor 25")).toBeInTheDocument();
+  expect(screen.queryByText("Event actor 1", { exact: true })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Previous events" }));
+  expect(screen.getByText("Event actor 1", { exact: true })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "View history for REQ-4" }));
+  expect(screen.getAllByRole("table")).toHaveLength(1);
+  expect(screen.queryByText("Event actor 1", { exact: true })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "View history for REQ-3" })).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(screen.getByRole("button", { name: "Hide history for REQ-4" }));
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+});
+
+test("large matched-unit lists are only mounted when explicitly expanded", async () => {
+  login();
+  window.history.replaceState({}, "", "/request-history");
+  const codes = Array.from({ length: 136 }, (_, i) => `UNIT-${String(i + 1).padStart(4, "0")}`);
+  vi.stubGlobal("fetch", vi.fn(() => response({ ...audit, requests: [{
+    ...audit.requests[0], events: [{ ...audit.requests[0].events[1], matched_unit_codes: codes }],
+  }] })));
+  render(<App />);
+  await screen.findByRole("link", { name: "REQ-3" });
+  fireEvent.click(screen.getByRole("button", { name: "View history for REQ-3" }));
+  expect(screen.getByText("136 matched units")).toBeInTheDocument();
+  expect(screen.queryByText(/UNIT-0136/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Show unit codes" }));
+  expect(screen.getByText(codes.join(", "))).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Hide unit codes" }));
+  expect(screen.queryByText(/UNIT-0136/)).not.toBeInTheDocument();
+});
+
+test("a failed history page can be retried", async () => {
+  login();
+  window.history.replaceState({}, "", "/request-history");
+  const fetch = vi.fn().mockImplementationOnce(() => response({ detail: "Temporarily unavailable" }, 503))
+    .mockImplementation(() => response(audit));
+  vi.stubGlobal("fetch", fetch);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Retry history" }));
+  expect(await screen.findByRole("link", { name: "REQ-3" })).toBeInTheDocument();
 });

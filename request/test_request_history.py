@@ -3,7 +3,9 @@
 from datetime import datetime, timedelta
 
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.test import APIClient
@@ -216,7 +218,83 @@ class RequestHistoryTests(TestCase):
     def test_empty_history_without_filters_has_no_filter_message(self):
         response = self.client.get(LIST_URL)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data, {"requests": [], "message": ""})
+        self.assertEqual(response.data["requests"], [])
+        self.assertEqual(response.data["message"], "")
+        self.assertEqual(response.data["pagination"], {
+            "page": 1, "page_size": 10, "count": 0, "total_pages": 1,
+        })
+
+    def make_history_batch(self, count, **overrides):
+        fields = {"blood_type": "A+", "component": "RBC", "quantity": 2}
+        fields.update(overrides)
+        records = BloodRequest.objects.bulk_create([
+            BloodRequest(logged_by=self.coordinator, **fields) for _ in range(count)
+        ])
+        RequestEvent.objects.bulk_create([
+            RequestEvent(request=record, event_type="logged", actor=self.coordinator)
+            for record in records
+        ])
+        return records
+
+    def test_history_pages_are_bounded_and_stable_for_equal_timestamps(self):
+        records = self.make_history_batch(23)
+        BloodRequest.objects.filter(pk__in=[row.pk for row in records]).update(
+            logged_at=timezone.now()
+        )
+        seen = []
+        for number, expected_size in [(1, 10), (2, 10), (3, 3)]:
+            response = self.client.get(LIST_URL, {"page": number})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(len(response.data["requests"]), expected_size)
+            self.assertEqual(response.data["pagination"], {
+                "page": number, "page_size": 10, "count": 23, "total_pages": 3,
+            })
+            seen.extend(row["id"] for row in response.data["requests"])
+            self.assertTrue(all(len(row["events"]) == 1 for row in response.data["requests"]))
+        self.assertEqual(seen, sorted([row.pk for row in records], reverse=True))
+
+    def test_pagination_is_applied_in_sql_before_events_are_prefetched(self):
+        self.make_history_batch(25)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(LIST_URL, {"page": 2})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(any("LIMIT 10 OFFSET 10" in query["sql"] for query in queries))
+        event_queries = [
+            query["sql"] for query in queries if 'FROM "request_requestevent"' in query["sql"]
+        ]
+        self.assertEqual(len(event_queries), 1)
+        page_ids = [row["id"] for row in response.data["requests"]]
+        self.assertIn(f'IN ({", ".join(map(str, page_ids))})', event_queries[0])
+
+    def test_pagination_counts_only_requests_matching_all_filters(self):
+        matching = self.make_history_batch(12)
+        self.make_history_batch(11, blood_type="O-")
+        self.make_history_batch(11, component="PLASMA")
+        self.make_history_batch(11, quantity=3)
+        day = timezone.localdate().isoformat()
+        response = self.client.get(LIST_URL, {
+            "page": 2, "blood_type": "A+", "component": "RBC", "quantity": 2,
+            "logged_from": day, "logged_to": day,
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["pagination"]["count"], 12)
+        self.assertEqual(len(response.data["requests"]), 2)
+        self.assertTrue(all(row["id"] in {record.pk for record in matching}
+                            for row in response.data["requests"]))
+
+    def test_page_size_can_be_changed_within_the_limit(self):
+        self.make_history_batch(23)
+        response = self.client.get(LIST_URL, {"page_size": 20})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data["requests"]), 20)
+        self.assertEqual(response.data["pagination"]["total_pages"], 2)
+
+    def test_invalid_page_parameters_and_out_of_range_pages_are_rejected(self):
+        for params in ({"page": 0}, {"page": "abc"}, {"page": 1.5},
+                       {"page_size": 0}, {"page_size": 21}, {"page_size": "all"}):
+            with self.subTest(params=params):
+                self.assertEqual(self.client.get(LIST_URL, params).status_code, 400)
+        self.assertEqual(self.client.get(LIST_URL, {"page": 2}).status_code, 404)
 
     def test_invalid_date_range_is_rejected(self):
         reversed_range = self.client.get(

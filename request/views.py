@@ -1,4 +1,6 @@
+from django.core.paginator import EmptyPage, Paginator
 from rest_framework import status
+from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -105,7 +107,15 @@ class BloodRequestHistoryListView(APIView):
         params = RequestHistoryQuerySerializer(data=request.query_params)
         params.is_valid(raise_exception=True)
         filters = params.validated_data
-        records = list(services.list_request_history(**filters))
+        page_number = filters.pop("page")
+        page_size = filters.pop("page_size")
+        # Slice the queryset before evaluating it or prefetching event histories.
+        paginator = Paginator(services.list_request_history(**filters), page_size)
+        try:
+            page = paginator.page(page_number)
+        except EmptyPage as error:
+            raise NotFound("Invalid history page.") from error
+        records = list(page.object_list)
         message = ""
         if not records:
             if any(field in filters for field in ("blood_type", "component", "quantity")):
@@ -116,6 +126,12 @@ class BloodRequestHistoryListView(APIView):
             {
                 "requests": RequestAuditSerializer(records, many=True).data,
                 "message": message,
+                "pagination": {
+                    "page": page.number,
+                    "page_size": page_size,
+                    "count": paginator.count,
+                    "total_pages": paginator.num_pages,
+                },
             }
         )
 
