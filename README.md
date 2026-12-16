@@ -31,21 +31,29 @@ Hosting: AWS Lightsail, Docker Compose, Caddy HTTPS, Django/Gunicorn and Postgre
 ## Prerequisites
 
 - Git
-- Python 3.12, matching CI
-- Node.js 22 and npm, matching CI
+- Python 3.12 with pip and venv
+- Node.js 22.22.2 or newer in the 22.x series and npm
 - Internet access for the initial dependency installation
 
 Django is on the 5.2 line and Django REST Framework is on the 3.18 line. The authoritative dependency declarations are `requirements.txt`, `requirements-dev.txt`, `frontend/package.json`, and `frontend/package-lock.json`.
 
-## Run from a clean clone on Windows
+## Run from a clean clone
 
-Open PowerShell. This sequence runs the tested snapshot without requiring PostgreSQL or private cloud credentials.
+The local demo uses SQLite. You do not need PostgreSQL, AWS credentials or a `.env` file.
 
-```powershell
+In PowerShell on Windows or Terminal on macOS and Linux, clone the repository and select the final release. **Before the release tag is published**, replace `git checkout v1.0-final` with `git checkout develop`.
+
+```sh
 git clone https://github.com/batorgillts/bloodlink.git
 cd bloodlink
 git checkout v1.0-final
+```
 
+Follow the instructions for your operating system from the `bloodlink` directory.
+
+### Windows (PowerShell)
+
+```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 
@@ -56,12 +64,49 @@ Pop-Location
 powershell.exe -ExecutionPolicy Bypass -File .\start-demo.ps1
 ```
 
-The launcher applies migrations, loads the configured rules and small synthetic demo dataset, then starts Django and React. Keep the terminal open; press Ctrl+C to stop both services.
+The launcher applies migrations, loads the configured rules and small synthetic demo dataset, then starts Django and React. Keep the terminal open. Press Ctrl+C to stop both services.
+
+For subsequent launches, run this command from the repository root.
+
+```powershell
+powershell.exe -ExecutionPolicy Bypass -File .\start-demo.ps1
+```
+
+### macOS and Linux (Bash or Zsh)
+
+**First-time setup.** In the first terminal, install both sets of dependencies and initialize the demo database. If your Python 3.12 executable is named `python3`, use it in place of `python3.12` after checking `python3 --version`. On Linux, install your distribution's Python 3.12 venv package if the `venv` module is missing.
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+npm --prefix frontend ci
+.venv/bin/python manage.py migrate --settings=config.demo_settings --noinput
+.venv/bin/python manage.py seed_demo --settings=config.demo_settings
+```
+
+**Terminal 1 — start Django.** Leave this terminal running.
+
+```sh
+.venv/bin/python manage.py runserver 127.0.0.1:8001 --noreload --settings=config.demo_settings
+```
+
+**Terminal 2 — start React.** Open a second terminal in the same `bloodlink` directory. The command points Vite at the demo API on port 8001.
+
+```sh
+VITE_API_URL=http://127.0.0.1:8001 npm --prefix frontend run dev -- --host 127.0.0.1 --port 5174 --strictPort
+```
+
+Press Ctrl+C in each terminal to stop the demo. To restart, repeat only the two server commands from the repository root.
+
+### Open the local demo (all platforms)
+
+Open the frontend and sign in with a demo account below. The backend health check should return `{"status": "ok"}`.
 
 | Service | URL |
 |---|---|
 | Frontend | http://127.0.0.1:5174 |
 | Backend | http://127.0.0.1:8001 |
+| Backend health check | http://127.0.0.1:8001/api/health/ |
 
 The local demo uses `config.demo_settings` and a separate `bloodlink-demo.sqlite3` database. Restarting preserves existing passwords and account states, withdrawals, requests, reservations, and demo records.
 
@@ -74,28 +119,30 @@ Fresh local demo logins:
 
 If an account has been withdrawn or deleted during a previous local session, restarting does not reactivate it. These passwords are synthetic demo fixtures, not production database or infrastructure credentials.
 
-After initial installation, the one-command startup is:
-
-```powershell
-powershell.exe -ExecutionPolicy Bypass -File .\start-demo.ps1
-```
-
 ## Environment configuration and data
 
 - The default local demo needs no `.env` file. `config.demo_settings` fixes its local database and allowed local origins.
 - Root `.env.example` documents environment-variable names for ordinary development. Django currently reads process environment variables; it does not automatically load a copied root `.env` file.
 - To configure ordinary development, explicitly export variables in the shell. For example, PowerShell uses `$env:DATABASE_URL = '...'`; macOS/Linux uses `export DATABASE_URL='...'`.
-- Vite has a separate `frontend/.env.example`. The demo launcher supplies `VITE_API_URL` itself.
+- Vite has a separate `frontend/.env.example`. The Windows launcher sets `VITE_API_URL` automatically. On macOS and Linux, the Terminal 2 command sets it for that session.
 - Cloud deployment uses `deploy/.env.lightsail.example` and a private `.env.lightsail` generated by `deploy/configure.py`. Docker Compose reads that file explicitly.
 - `.env`, `.env.lightsail`, local databases, `.demo/`, and database backups are excluded from Git. Real credentials and private backups must not be included in the submission.
 - Root `.env.example` currently includes `DEMO_PASSWORD`, which is not consumed by the current seed commands.
 
 ### Historical data for the forecast
 
-The small startup dataset demonstrates the core workflows but does not provide enough historical weeks for a meaningful forecast. To add 13 weeks of synthetic history locally, run this once from the repository root after the initial demo setup:
+The small startup dataset demonstrates the core workflows but does not provide enough history for a forecast. To add 13 weeks of synthetic history, run the command for your platform **once** from the repository root after the initial demo setup. Use a separate terminal if the servers are running.
+
+**Windows (PowerShell)**
 
 ```powershell
 .\.venv\Scripts\python.exe manage.py seed_fake_data --settings=config.demo_settings --weeks 13
+```
+
+**macOS and Linux (Bash or Zsh)**
+
+```sh
+.venv/bin/python manage.py seed_fake_data --settings=config.demo_settings --weeks 13
 ```
 
 The default import adds 300 synthetic donors and approximately 1,500 blood units, plus donations, requests and audit events. Thirteen seeded weeks include the current week and twelve completed weeks.
@@ -104,7 +151,9 @@ Each successful invocation adds another batch; it preserves existing records and
 
 ## Tests and checks
 
-From the repository root on Windows:
+Run the checks for your platform from the repository root after installing the dependencies.
+
+**Windows (PowerShell)**
 
 ```powershell
 .\.venv\Scripts\python.exe -m ruff check .
@@ -117,6 +166,19 @@ npm.cmd run lint
 npm.cmd test
 npm.cmd run build
 Pop-Location
+```
+
+**macOS and Linux (Bash or Zsh)**
+
+```sh
+.venv/bin/python -m ruff check .
+.venv/bin/python manage.py makemigrations --check --dry-run
+.venv/bin/python -m coverage run manage.py test
+.venv/bin/python -m coverage report
+
+npm --prefix frontend run lint
+npm --prefix frontend test
+npm --prefix frontend run build
 ```
 
 CI runs the backend with PostgreSQL 16 and the frontend with Node.js 22. At the tested snapshot, CI passed 455 backend tests and 106 frontend tests. The PostgreSQL concurrency test is skipped when the backend suite uses local SQLite; this explains the local result of 454 passed and 1 skipped.
@@ -179,7 +241,7 @@ Integration, enhancements and final-demo work:
 | Team Member           | Tool                           | How it was used                                              |
 | --------------------- | ------------------------------ | ------------------------------------------------------------ |
 | Parvathi Krishnan     | Claude - claude-opus-5-5       | Assisted in writing and testing code, and in drafting reports and slides. |
-| Shuaiyu Chen          | Grok - Grok 4.7 Medium(Cursor) | I helped edit the code and tests for US-4, 5, 13, and 20. When I encounter code conflicts in some pull requests, it helps resolve the conflicting content and automatically resubmits to GitHub, so Cursor appears in the contributors list. |
+| Shuaiyu Chen          | Grok - Grok 4.7 Medium(Cursor) | Assisted in editing code and tests for US-04, US-05, US-13 and US-20, and in resolving merge conflicts in pull requests. Cursor appears in the contributors list because it pushed the conflict fixes. |
 | Miaomiao Li           | Codex - GPT-6 Luna             | Assisted with code development and review, implementing features and updating tests. |
-| Chenshuo Li           | Codex - GPT-6 Astra            | Assisted in eligibility rule matching, frontend design, testing, deployment. |
+| Chenshuo Li           | Codex - GPT-6 Astra            | Assisted in eligibility rule matching, frontend design, testing, and deployment. |
 | Bat-Orgil Tsend-Ochir | Claude - claude - opus-5-5     | Assisted to prototype the Poisson demand forecast and its tests, draft my PR, and tester feedback form. |
