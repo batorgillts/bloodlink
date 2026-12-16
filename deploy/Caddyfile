@@ -1,0 +1,26 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$SITE_HOST} {
+	encode zstd gzip
+	log
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+	}
+	@django path /api /api/* /admin /admin/* /api-auth /api-auth/*
+	handle @django {
+		reverse_proxy backend:8000
+	}
+	handle_path /static/* {
+		root * /srv/static
+		file_server
+	}
+	handle {
+		root * /srv/frontend
+		try_files {path} /index.html
+		header Cache-Control "no-cache"
+		file_server
+	}
+}

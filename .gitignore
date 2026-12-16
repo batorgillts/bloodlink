@@ -13,3 +13,6 @@ htmlcov/
 node_modules/
 bloodlink-demo.sqlite3
 .demo/
+.env.lightsail
+deploy/backups/
+*.tar.gz

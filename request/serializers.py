@@ -119,6 +119,8 @@ class RequestHistoryQuerySerializer(serializers.Serializer):
     blood_type = serializers.ChoiceField(choices=BloodType.choices, required=False)
     component = serializers.ChoiceField(choices=Component.choices, required=False)
     quantity = serializers.IntegerField(min_value=1, required=False)
+    page = serializers.IntegerField(min_value=1, default=1)
+    page_size = serializers.IntegerField(min_value=1, max_value=20, default=10)
 
     def validate(self, attrs):
         start = attrs.get("logged_from")

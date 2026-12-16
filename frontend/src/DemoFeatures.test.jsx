@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import App from "./App";
 
@@ -29,17 +29,18 @@ test("inventory text search combines with dropdown filters and can be cleared",a
   login("/inventory");
   const fetch=vi.fn(()=>response([])); vi.stubGlobal("fetch",fetch); render(<App/>);
   await screen.findByText("No units found. Record a blood unit or change your filters.");
-  fireEvent.change(screen.getByLabelText("Search inventory"),{target:{value:" ana+donor@ "}});
-  fireEvent.change(screen.getByLabelText("Blood type"),{target:{value:"A+"}});
-  fireEvent.change(screen.getByLabelText("Component"),{target:{value:"RBC"}});
-  fireEvent.change(screen.getByLabelText("Status"),{target:{value:"available"}});
-  fireEvent.click(screen.getByRole("button",{name:"Apply filters"}));
+  const filters = screen.getByRole("form", { name: "Inventory filters" });
+  fireEvent.change(within(filters).getByLabelText("Search inventory"),{target:{value:" ana+donor@ "}});
+  fireEvent.change(within(filters).getByLabelText("Blood type"),{target:{value:"A+"}});
+  fireEvent.change(within(filters).getByLabelText("Component"),{target:{value:"RBC"}});
+  fireEvent.change(within(filters).getByLabelText("Status"),{target:{value:"available"}});
+  fireEvent.click(within(filters).getByRole("button",{name:"Apply filters"}));
   await waitFor(()=>{
     const params=new URL(fetch.mock.calls.at(-1)[0]).searchParams;
     expect(Object.fromEntries(params)).toEqual({search:"ana+donor@",blood_type:"A+",component:"RBC",status:"available"});
   });
-  fireEvent.change(screen.getByLabelText("Search inventory"),{target:{value:""}});
-  fireEvent.click(screen.getByRole("button",{name:"Apply filters"}));
+  fireEvent.change(within(filters).getByLabelText("Search inventory"),{target:{value:""}});
+  fireEvent.click(within(filters).getByRole("button",{name:"Apply filters"}));
   await waitFor(()=>expect(new URL(fetch.mock.calls.at(-1)[0]).searchParams.has("search")).toBe(false));
   expect(new URL(fetch.mock.calls.at(-1)[0]).searchParams.get("component")).toBe("RBC");
 });
